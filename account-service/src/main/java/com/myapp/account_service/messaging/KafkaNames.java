@@ -4,6 +4,11 @@ public final class KafkaNames {
 
     private KafkaNames() {}
 
+    /** Владелец — transfer-service; account-service его читает. */
     public static final String TRANSFER_REQUESTED_TOPIC = "transfer.requested.v1";
+
+    /** Владелец — account-service (KafkaTopicConfig); читает transfer-service. */
+    public static final String TRANSFER_RESULT_TOPIC = "transfer.result.v1";
+
     public static final String ACCOUNT_SERVICE_GROUP = "account-service";
 }

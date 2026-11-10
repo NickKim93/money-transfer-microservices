@@ -19,6 +19,6 @@ public interface AccountService {
 
     AccountResponseDto deposit(UUID accountId, DepositRequestDto depositRequestDto);
 
-    AccountResponseDto transfer(
+    TransferResolution transfer(
             UUID transferId, UUID fromAccountId, UUID toAccountId, BigDecimal amount);
 }

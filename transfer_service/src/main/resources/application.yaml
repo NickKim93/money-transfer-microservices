@@ -25,6 +25,21 @@ spring:
         "[max.block.ms]": 5000
         "[request.timeout.ms]": 5000
         "[delivery.timeout.ms]": 10000
+    consumer:
+      # group-id задаётся в @KafkaListener (KafkaNames.TRANSFER_SERVICE_GROUP)
+      # earliest срабатывает, только если у группы нет закоммиченного оффсета
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # ErrorHandlingDeserializer — битый JSON не зацикливает партицию (запись пропускается)
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        "[spring.deserializer.value.delegate.class]": org.springframework.kafka.support.serializer.JsonDeserializer
+        # продьюсер не шлёт type headers: у DTO разные пакеты, контракт — JSON, а не имя класса
+        "[spring.json.use.type.headers]": false
+        "[spring.json.value.default.type]": com.myapp.transfer_service.messaging.dto.TransferResultMessage
+        # при use.type.headers=false не используется (проверяет только тип из заголовка);
+        # оставлено, чтобы включение type mapping не открыло десериализацию любых классов
+        "[spring.json.trusted.packages]": com.myapp.transfer_service.messaging.dto
   jpa:
     open-in-view: false
 logging:

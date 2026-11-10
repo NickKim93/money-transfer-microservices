@@ -48,16 +48,12 @@ services:
     depends_on:
       transfer-db:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
       kafka:
         condition: service_healthy
     environment:
       - SPRING_PROFILES_ACTIVE=docker
       - DB_USER=${POSTGRES_USER}
       - DB_PASSWORD=${POSTGRES_PASSWORD}
-      - RABBITMQ_USER=${RABBITMQ_USER}
-      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
     networks:
       - backend
 
@@ -70,36 +66,12 @@ services:
     depends_on:
       account-db:
         condition: service_healthy
-      rabbitmq:
-        condition: service_healthy
       kafka:
         condition: service_healthy
     environment:
       - SPRING_PROFILES_ACTIVE=docker
       - DB_USER=${POSTGRES_USER}
       - DB_PASSWORD=${POSTGRES_PASSWORD}
-      - RABBITMQ_USER=${RABBITMQ_USER}
-      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD}
-    networks:
-      - backend
-
-  rabbitmq:
-    image: rabbitmq:4.3.2-management
-    container_name: rabbitmq
-    healthcheck:
-      test: rabbitmq-diagnostics -q ping
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 40s
-    ports:
-      - "5672:5672"
-      - "15672:15672"
-    environment:
-      - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER}
-      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASSWORD}
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
     networks:
       - backend
 
@@ -157,7 +129,6 @@ services:
 volumes:
   account_data:
   transfer_data:
-  rabbitmq_data:
 
 networks:
   backend:

@@ -9,21 +9,19 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import com.myapp.account_service.exception.AccountNotFoundException;
-import com.myapp.account_service.exception.DuplicateTransferMessageException;
-import com.myapp.account_service.exception.InsufficientFundsException;
-import com.myapp.account_service.exception.InvalidAccountOperationException;
+import com.myapp.account_service.exception.ResultPublicationException;
+import com.myapp.account_service.idempotency.TransferDecision;
 import com.myapp.account_service.messaging.dto.TransferOutcome;
 import com.myapp.account_service.messaging.dto.TransferRequestedMessage;
 import com.myapp.account_service.messaging.dto.TransferResultMessage;
 import com.myapp.account_service.service.AccountService;
+import com.myapp.account_service.service.TransferResolution;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.slf4j.MDC;
-import org.springframework.amqp.AmqpException;
 import org.springframework.dao.DataAccessResourceFailureException;
 
 class TransferRequestedListenerTest {
@@ -42,16 +40,31 @@ class TransferRequestedListenerTest {
                     Instant.now());
 
     @Test
-    void successfulTransferPublishesCompleted() {
+    void completedDecisionPublishesCompleted() {
+        resolve(new TransferResolution(TransferDecision.COMPLETED, null, false));
         listener.handleTransferRequested(message);
-        assertOutcome(TransferOutcome.COMPLETED);
+        assertPublished(TransferOutcome.COMPLETED, null);
     }
 
     @Test
-    void missingAccountPublishesFailed() {
-        failTransfer(new AccountNotFoundException(message.toAccountId()));
+    void rejectionPublishesFailedWithReason() {
+        resolve(new TransferResolution(TransferDecision.FAILED, "Insufficient funds", false));
         listener.handleTransferRequested(message);
-        assertOutcome(TransferOutcome.FAILED);
+        assertPublished(TransferOutcome.FAILED, "Insufficient funds");
+    }
+
+    @Test
+    void replayPublishesStoredFailureNotAConstant() {
+        resolve(new TransferResolution(TransferDecision.FAILED, "Account not found", true));
+        listener.handleTransferRequested(message);
+        assertPublished(TransferOutcome.FAILED, "Account not found");
+    }
+
+    @Test
+    void replayPublishesStoredCompleted() {
+        resolve(new TransferResolution(TransferDecision.COMPLETED, null, true));
+        listener.handleTransferRequested(message);
+        assertPublished(TransferOutcome.COMPLETED, null);
     }
 
     @Test
@@ -70,37 +83,9 @@ class TransferRequestedListenerTest {
     }
 
     @Test
-    void duplicatePublishesCompleted() {
-        failTransfer(new DuplicateTransferMessageException(message.transferId().toString()));
-        listener.handleTransferRequested(message);
-        assertOutcome(TransferOutcome.COMPLETED);
-    }
-
-    @Test
-    void businessRejectionPublishesFailed() {
-        failTransfer(new InsufficientFundsException(message.fromAccountId()));
-        listener.handleTransferRequested(message);
-        assertOutcome(TransferOutcome.FAILED);
-    }
-
-    @Test
-    void invalidBusinessOperationPublishesFailed() {
-        failTransfer(new InvalidAccountOperationException("Account currencies must match"));
-        listener.handleTransferRequested(message);
-        assertOutcome(TransferOutcome.FAILED);
-    }
-
-    @Test
-    void programmingErrorIsNotReportedAsBusinessRejection() {
-        failTransfer(new IllegalArgumentException("Unexpected internal configuration"));
-        assertThatThrownBy(() -> listener.handleTransferRequested(message))
-                .isInstanceOf(IllegalArgumentException.class);
-        verify(publisher, never()).publishTransferResult(any());
-    }
-
-    @Test
-    void infrastructureFailurePropagatesWithoutPublishingFailed() {
-        failTransfer(new DataAccessResourceFailureException("database unavailable"));
+    void infrastructureFailurePropagatesWithoutPublishing() {
+        when(service.transfer(any(), any(), any(), any()))
+                .thenThrow(new DataAccessResourceFailureException("database unavailable"));
         assertThatThrownBy(() -> listener.handleTransferRequested(message))
                 .isInstanceOf(DataAccessResourceFailureException.class);
         verify(publisher, never()).publishTransferResult(any());
@@ -109,30 +94,31 @@ class TransferRequestedListenerTest {
     }
 
     @Test
-    void publicationFailureIsNotConvertedToFailedResult() {
-        doThrow(new AmqpException("broker unavailable"))
+    void unconfirmedPublicationPropagates() {
+        resolve(new TransferResolution(TransferDecision.COMPLETED, null, false));
+        doThrow(new ResultPublicationException(message.transferId(), new RuntimeException()))
                 .when(publisher)
                 .publishTransferResult(any());
         assertThatThrownBy(() -> listener.handleTransferRequested(message))
-                .isInstanceOf(AmqpException.class);
-        verify(publisher).publishTransferResult(any());
+                .isInstanceOf(ResultPublicationException.class);
         assertThat(MDC.get("transferId")).isNull();
     }
 
-    private void failTransfer(RuntimeException failure) {
+    private void resolve(TransferResolution resolution) {
         when(service.transfer(
                         message.transferId(),
                         message.fromAccountId(),
                         message.toAccountId(),
                         message.amount()))
-                .thenThrow(failure);
+                .thenReturn(resolution);
     }
 
-    private void assertOutcome(TransferOutcome outcome) {
+    private void assertPublished(TransferOutcome outcome, String reason) {
         ArgumentCaptor<TransferResultMessage> result =
                 ArgumentCaptor.forClass(TransferResultMessage.class);
         verify(publisher).publishTransferResult(result.capture());
         assertThat(result.getValue().outcome()).isEqualTo(outcome);
+        assertThat(result.getValue().failureReason()).isEqualTo(reason);
         assertThat(result.getValue().transferId()).isEqualTo(message.transferId());
     }
 }

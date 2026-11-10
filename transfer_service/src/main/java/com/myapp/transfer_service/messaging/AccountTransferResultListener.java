@@ -6,20 +6,27 @@ import com.myapp.transfer_service.service.TransferService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
-import org.springframework.amqp.rabbit.annotation.RabbitListener;
+import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
 
+/**
+ * Результат перевода из transfer.result.v1. Повторы и replay — штатные: гвард в
+ * TransferStatusService делает повтор в тот же статус no-op. Остальные исключения (БД, optimistic
+ * lock) пробрасываются в контейнер — оффсет не коммитится, будет повтор.
+ */
 @Slf4j
 @Component
 @RequiredArgsConstructor
 public class AccountTransferResultListener {
     private final TransferService transferService;
 
-    @RabbitListener(queues = RabbitNames.TRANSFER_RESULT_QUEUE)
+    @KafkaListener(
+            topics = KafkaNames.TRANSFER_RESULT_TOPIC,
+            groupId = KafkaNames.TRANSFER_SERVICE_GROUP)
     public void handleTransferResult(TransferResultMessage message) {
         if (message.transferId() == null || message.outcome() == null) {
-            // Битый контракт: повтор не поможет, а исключение вернуло бы сообщение в очередь
-            // по кругу. known gap: такие сообщения только логируются, DLT — W3 Day 3.
+            // Битый контракт: повтор не поможет, исключение лишь сожгло бы 10 попыток
+            // DefaultErrorHandler. known gap: такие сообщения только логируются, DLT — W3 Day 3.
             log.error("Skipping malformed TransferResult eventId={}", message.eventId());
             return;
         }
