@@ -1,5 +1,65 @@
 # Прогон стека
 
+## W3 Day 2 — result-путь на Kafka, исход фиксируется один раз
+
+```bash
+cp .env.example .env                       # один раз
+scripts/acceptance-w3d2.sh                 # все сценарии
+scripts/acceptance-w3d2.sh failed-replay   # отдельный сценарий
+```
+
+Отладка: `scripts/kafka.sh -t result consume`, `scripts/kafka.sh -t result group`
+(группа по умолчанию — потребитель выбранного топика), kafka-ui на http://localhost:8090.
+
+| Сценарий | Что доказывает | Результат |
+|---|---|---|
+| `up` | `docker compose config --services` = БД, kafka, kafka-ui и два сервиса; стек поднимается | ✅ |
+| `happy` | `POST /transfers` → 202 PENDING → COMPLETED; плательщик −10, получатель +10, сумма та же | ✅ |
+| `result-message` | событие в `transfer.result.v1`: ключ = `transferId`, `outcome` = COMPLETED, видны партиция и оффсет | ✅ |
+| `result-durability` | transfer-service остановлен → account-service обработал 3 запроса, деньги ушли, lag группы `transfer-service` = 3 → старт → все COMPLETED | ✅ |
+| `failed-replay` | отказ по нехватке денег → пополнение → replay запросов → перевод FAILED, баланс плательщика не уменьшился, в логе «already decided» | ✅ |
+| `result-replay` | сброс оффсетов группы `transfer-service` → статусы переводов прогона не изменились, по ним ни одного WARN/ERROR, только info no-op | ✅ |
+| `duplicate-result` | тот же `TransferResult` (key + value) ещё дважды → статус тот же, два info no-op, ни одного WARN/ERROR | ✅ |
+
+### Что видел клиент в result-durability
+
+Пока transfer-service лежал, `GET /transfers/{id}` не отвечал вовсе (connection refused): статус
+спросить негде. До остановки и сразу после старта, пока группа `transfer-service` не дочитала
+`transfer.result.v1`, клиент видел `PENDING`, хотя деньги в account-service уже сдвинулись и решение
+COMPLETED сохранено в `processed_transfer`. Это не нарушение консистентности, а её eventual-форма:
+решение принято один раз и уже лежит в логе Kafka; статус в transfer-service догоняет его, как
+только консьюмер прочитает результат. Гарантия — «если account-service записал исход и брокер
+подтвердил результат, transfer-service рано или поздно покажет тот же исход», а не «в любой момент
+обе базы совпадают».
+
+### Фактический вывод (2026-11-10)
+
+```
+==> up: стек только на Kafka
+    ✔ docker compose config --services: лишних брокеров нет (account-db account-service kafka kafka-ui transfer-db transfer-service )
+==> result-message: событие в transfer.result.v1
+    Partition:0	Offset:6	14a4f833-…	{"eventId":"3e20da59-…","transferId":"14a4f833-…","outcome":"COMPLETED","failureReason":null,"occurredAt":1794315791.996007164}
+==> result-durability: transfer-service остановлен, результаты копятся в топике
+    ✔ деньги ушли, пока transfer-service лежит (960.0000)
+    ✔ 3 результата ждут в transfer.result.v1 (lag группы transfer-service) (3)
+    ✔ consumer group transfer-service lag on transfer.result.v1 = 0
+==> failed-replay: отказ записан один раз и переигрывается как FAILED
+    ✔ перевод остался FAILED (FAILED)
+    ✔ баланс плательщика не уменьшился (1.0000)
+    ✔ получатель ничего не получил (0.0000)
+    ✔ повтор вернул сохранённый исход (1 раз)
+==> result-replay: сброс оффсетов группы transfer-service на начало
+    ✔ по переводам прогона нет WARN/ERROR (0)
+    ✔ переиграно 10 результатов, все — no-op
+==> duplicate-result: одно и то же TransferResult дважды
+    ✔ статус не изменился (COMPLETED)
+    ✔ ни WARN, ни ERROR (0)
+    ✔ оба дубля — info no-op (2)
+==> готово: up happy result-message result-durability failed-replay result-replay duplicate-result
+```
+
+Регрессия: `scripts/acceptance-w3d1.sh happy message durability duplicate replay` на том же стеке — ✅.
+
 ## W3 Day 1 — путь `transfer.requested` на Kafka
 
 Приёмка автоматизирована: каждый сценарий сам проверяет результат и падает с `exit 1`.
@@ -8,7 +68,7 @@
 cp .env.example .env                       # один раз
 scripts/acceptance-w3d1.sh                 # все: up happy message durability duplicate replay
 scripts/acceptance-w3d1.sh duplicate       # отдельный сценарий
-scripts/acceptance-w3d1.sh failed-replay   # опционально: демонстрация known gap (меняет балансы)
+# failed-replay (демонстрация gap Day 1) с W3 Day 2 — в acceptance-w3d2.sh, с обратной проверкой
 ```
 
 Отладка руками — `scripts/kafka.sh topics | describe | consume | group | reset-earliest | produce`,
@@ -22,7 +82,7 @@ scripts/acceptance-w3d1.sh failed-replay   # опционально: демон�
 | 4 | `durability` | account-service остановлен → 3 перевода PENDING, lag = 3 → старт → все COMPLETED, lag = 0 | ✅ |
 | 5 | `duplicate` | та же запись (key + value) отправлена дважды → деньги сдвинулись один раз, в логе один `already committed` | ✅ |
 | 6 | `replay` | `--reset-offsets --to-earliest` → все сообщения переиграны, балансы и сумма не изменились | ✅ |
-| — | `failed-replay` | FAILED-перевод при replay исполняется, если денег стало хватать (known gap) | ✅ gap воспроизведён |
+| — | `failed-replay` | FAILED-перевод при replay исполняется, если денег стало хватать (known gap Day 1; закрыт в Day 2, сценарий переехал в w3d2) | ✅ gap воспроизведён |
 
 ### Почему это работает (впиши своими словами после прогона)
 

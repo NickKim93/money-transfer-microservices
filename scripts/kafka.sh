@@ -1,14 +1,46 @@
 #!/usr/bin/env bash
 # Ручные Kafka-команды для отладки (обёртки над CLI внутри контейнера kafka).
 #
-#   scripts/kafka.sh topics            — список топиков
-#   scripts/kafka.sh describe          — партиции / лидер / ISR топика transfer.requested.v1
-#   scripts/kafka.sh consume           — все сообщения: партиция, оффсет, ключ, значение
-#   scripts/kafka.sh group             — оффсеты и lag группы account-service
-#   scripts/kafka.sh reset-earliest    — сбросить оффсеты группы на начало (сервис должен быть остановлен)
-#   scripts/kafka.sh produce           — console producer, ввод "key|json" построчно (Ctrl+D — выход)
+#   scripts/kafka.sh [-t requested|result] [-g account|transfer] <команда>
+#
+#   -t  топик: requested = transfer.requested.v1 (по умолчанию), result = transfer.result.v1
+#   -g  группа: account = account-service, transfer = transfer-service
+#       по умолчанию — группа-потребитель выбранного топика
+#
+#   topics          — список топиков
+#   describe        — партиции / лидер / ISR топика
+#   consume         — все сообщения топика: партиция, оффсет, ключ, значение
+#   group           — оффсеты и lag группы
+#   reset-earliest  — сбросить оффсеты группы на начало топика (сервис должен быть остановлен)
+#   produce         — console producer, ввод "key|json" построчно (Ctrl+D — выход)
 
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+
+topic="$REQUESTED_TOPIC"
+group=""
+while getopts "t:g:" opt; do
+    case "$opt" in
+    t)
+        case "$OPTARG" in
+        requested) topic="$REQUESTED_TOPIC" ;;
+        result) topic="$RESULT_TOPIC" ;;
+        *) fail "unknown topic alias: $OPTARG (requested|result)" ;;
+        esac
+        ;;
+    g)
+        case "$OPTARG" in
+        account) group="$ACCOUNT_GROUP" ;;
+        transfer) group="$TRANSFER_GROUP" ;;
+        *) fail "unknown group alias: $OPTARG (account|transfer)" ;;
+        esac
+        ;;
+    *) exit 1 ;;
+    esac
+done
+shift $((OPTIND - 1))
+if [[ -z "$group" ]]; then
+    [[ "$topic" == "$RESULT_TOPIC" ]] && group="$TRANSFER_GROUP" || group="$ACCOUNT_GROUP"
+fi
 
 cmd="${1:-help}"
 
@@ -18,25 +50,24 @@ topics)
     ;;
 describe)
     kafka_exec "$KAFKA_BIN/kafka-topics.sh" --bootstrap-server "$KAFKA_BOOTSTRAP" \
-        --describe --topic "$TOPIC"
+        --describe --topic "$topic"
     ;;
 consume)
     kafka_exec "$KAFKA_BIN/kafka-console-consumer.sh" --bootstrap-server "$KAFKA_BOOTSTRAP" \
-        --topic "$TOPIC" --from-beginning --timeout-ms 5000 \
+        --topic "$topic" --from-beginning --timeout-ms 5000 \
         --property print.partition=true --property print.offset=true --property print.key=true
     ;;
 group)
     kafka_exec "$KAFKA_BIN/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BOOTSTRAP" \
-        --describe --group "$GROUP"
+        --describe --group "$group"
     ;;
 reset-earliest)
-    kafka_exec "$KAFKA_BIN/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BOOTSTRAP" \
-        --group "$GROUP" --topic "$TOPIC" --reset-offsets --to-earliest --execute
+    reset_offsets "$group" "$topic"
     ;;
 produce)
-    produce_records
+    produce_records "$topic"
     ;;
 *)
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
     ;;
 esac

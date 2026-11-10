@@ -12,7 +12,7 @@
 #   durability  account-service остановлен → 3 перевода → старт → все COMPLETED
 #   duplicate   одно и то же TransferRequested дважды → деньги двигаются один раз
 #   replay      сброс оффсетов группы на начало → всё переигрывается, ни одного двойного списания
-#   failed-replay  (не входит в all) воспроизводит known gap Day 1, с проверкой
+#   (failed-replay переехал в acceptance-w3d2.sh: с W3 Day 2 отказ фиксируется и gap закрыт)
 #
 # Сценарии кроме up работают на свежих счетах этого прогона (ensure_accounts): старые сообщения в
 # топике не трогают эти счета, поэтому replay не зависит от истории.
@@ -117,8 +117,8 @@ scenario_duplicate() {
     assert_num_eq "$(balance "$PAYER")" "$(num_add "$a0" "-$AMOUNT")" "payer debited ровно один раз"
     assert_num_eq "$(balance_sum)" "$s0" "balance_sum unchanged"
     dups="$(docker compose logs account-service --since "$since" 2>/dev/null |
-        grep "$id" | grep -c "already committed" || true)"
-    assert_eq "$dups" 1 "дубль распознан дедупом (лог 'already committed')"
+        grep "$id" | grep -c "already decided" || true)"
+    assert_eq "$dups" 1 "дубль распознан дедупом (лог 'already decided')"
 }
 
 scenario_replay() {
@@ -141,33 +141,8 @@ scenario_replay() {
     assert_num_eq "$(balance "$PAYEE")" "$b0" "payee не изменился"
     assert_num_eq "$(balance_sum)" "$s0" "balance_sum unchanged"
     dups="$(docker compose logs account-service --since "$since" 2>/dev/null |
-        grep -c "already committed" || true)"
+        grep -c "already decided" || true)"
     pass "переиграно и отсечено дедупом: $dups сообщений"
-}
-
-# Known gap Day 1: маркер ProcessedTransfer откатывается вместе с бизнес-отказом, поэтому при replay
-# ранее FAILED-перевод исполняется заново, если денег стало достаточно. Сценарий ДОЛЖЕН воспроизвести
-# gap (exit 0); если gap не воспроизвёлся — exit 1 (значит, поведение изменилось и ожидание устарело).
-scenario_failed_replay() {
-    step "failed-replay: воспроизвести known gap Day 1"
-    local poor rich id after
-    poor="$(create_account "failed-replay-poor-$(date +%s)" 0)"
-    rich="$(create_account "failed-replay-rich-$(date +%s)" 0)"
-    id="$(create_transfer "$poor" "$rich" 1)"
-    wait_status "$id" FAILED
-    deposit "$poor" 1
-    info "плательщик пополнен на 1 — теперь денег на перевод $id хватает"
-
-    stop_account_service
-    scripts/kafka.sh reset-earliest >/dev/null
-    start_account_service
-    wait_lag_zero 120
-    sleep 2
-
-    after="$(balance "$poor")"
-    assert_number "$after" "баланс плательщика после replay"
-    assert_eq "$(transfer_status "$id")" FAILED "статус в transfer-service остался FAILED (гвард F4)"
-    assert_num_eq "$after" 0 "gap воспроизведён: при replay деньги ушли по FAILED-переводу"
 }
 
 ALL=(up happy message durability duplicate replay)

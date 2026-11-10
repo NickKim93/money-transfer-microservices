@@ -5,7 +5,8 @@ Spring Boot сервис управления счетами (Неделя 2, с
 
 Помимо REST-CRUD по счетам, слушает событие `TransferRequested` из Kafka (топик
 `transfer.requested.v1`, группа `account-service`), двигает деньги
-между двумя счетами **одной локальной `@Transactional`** и публикует `TransferResult` в RabbitMQ (до W3 Day 2).
+между двумя счетами **одной локальной `@Transactional`**, сохраняет решение в `processed_transfer`
+и синхронно публикует `TransferResult` в Kafka (топик `transfer.result.v1`, владелец — этот сервис).
 
 > Часть стека `java-prep`. Запуск всего стека в контейнерах — в [корневом README](../README.md).
 > Этот файл описывает сам модуль и локальную разработку (профиль `local`).
@@ -28,7 +29,8 @@ src/main/java/com/myapp/account_service
 +-- controller      # REST-контроллеры
 +-- dto             # request / response DTO
 +-- exception       # иерархия исключений + GlobalExceptionHandler
-+-- messaging       # события (dto/status), Kafka-листенер, Rabbit result-publisher, KafkaNames/RabbitNames
++-- idempotency     # processed_transfer: решение по переводу, принятое один раз
++-- messaging       # события (dto), Kafka-листенер запроса, publisher результата, топики, KafkaNames
 +-- model           # JPA-сущности и базовые классы
 +-- repository       # слой persistence
 +-- service         # бизнес-логика (+ service/messaging: listener и publisher)

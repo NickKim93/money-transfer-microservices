@@ -21,8 +21,13 @@ BOB="22222222-2222-2222-2222-222222222222"
 
 KAFKA_BIN="/opt/kafka/bin"
 KAFKA_BOOTSTRAP="localhost:9092" # изнутри контейнера kafka
-TOPIC="transfer.requested.v1"
-GROUP="account-service"
+REQUESTED_TOPIC="transfer.requested.v1" # продьюсер transfer-service → консьюмер account-service
+RESULT_TOPIC="transfer.result.v1"       # продьюсер account-service → консьюмер transfer-service
+ACCOUNT_GROUP="account-service"
+TRANSFER_GROUP="transfer-service"
+# Значения по умолчанию для хелперов ниже (путь запроса, как в Day 1)
+TOPIC="$REQUESTED_TOPIC"
+GROUP="$ACCOUNT_GROUP"
 
 # ---------- вывод ----------
 
@@ -132,6 +137,8 @@ create_transfer() {
     id="$(json_field "$json" transferId)"
     status="$(json_field "$json" status)"
     [[ "$status" == "PENDING" ]] || fail "POST /transfers: expected PENDING, got $status"
+    [[ -n "${RUN_IDS_FILE:-}" ]] && printf '%s
+' "$id" >>"$RUN_IDS_FILE"
     printf '%s' "$id"
 }
 
@@ -156,46 +163,69 @@ wait_status() { # wait_status <transferId> <expected> [timeout_sec]
 
 kafka_exec() { docker exec -i kafka "$@"; }
 
-# Суммарный lag группы по топику (0, если группа ещё ничего не коммитила — см. LAG '-')
-group_lag() {
-    kafka_exec "$KAFKA_BIN/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BOOTSTRAP" \
-        --describe --group "$GROUP" 2>/dev/null |
-        awk -v t="$TOPIC" '$2 == t && $6 ~ /^[0-9]+$/ { s += $6 } END { print s + 0 }'
+# Суммарный lag группы по топику. Если группа в партиции ещё ничего не коммитила (CURRENT-OFFSET и
+# LAG = '-'), при auto-offset-reset=earliest она прочитает партицию с начала: lag = LOG-END-OFFSET.
+group_lag() { # group_lag [group] [topic]
+    local group="${1:-$GROUP}" topic="${2:-$TOPIC}"
+    kafka_exec "$KAFKA_BIN/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BOOTSTRAP"         --describe --group "$group" 2>/dev/null |
+        awk -v t="$topic" '$2 == t {
+            if ($6 ~ /^[0-9]+$/) s += $6; else if ($4 == "-" && $5 ~ /^[0-9]+$/) s += $5
+        } END { print s + 0 }'
 }
 
-wait_lag_zero() { # wait_lag_zero [timeout_sec]
-    local timeout="${1:-60}" i lag=""
+wait_lag_zero() { # wait_lag_zero [timeout_sec] [group] [topic]
+    local timeout="${1:-60}" group="${2:-$GROUP}" topic="${3:-$TOPIC}" i lag=""
     for ((i = 0; i < timeout; i++)); do
-        lag="$(group_lag)"
+        lag="$(group_lag "$group" "$topic")"
         if [[ "$lag" == "0" ]]; then
-            pass "consumer group $GROUP lag = 0"
+            pass "consumer group $group lag on $topic = 0"
             return 0
         fi
         sleep 1
     done
-    fail "consumer group $GROUP lag did not reach 0 within ${timeout}s (lag=$lag)"
+    fail "consumer group $group lag on $topic did not reach 0 within ${timeout}s (lag=$lag)"
+}
+
+# Сброс оффсетов группы на начало топика. Группа должна быть неактивной (сервис остановлен).
+reset_offsets() { # reset_offsets [group] [topic]
+    local group="${1:-$GROUP}" topic="${2:-$TOPIC}"
+    kafka_exec "$KAFKA_BIN/kafka-consumer-groups.sh" --bootstrap-server "$KAFKA_BOOTSTRAP"         --group "$group" --topic "$topic" --reset-offsets --to-earliest --execute >/dev/null ||
+        fail "reset offsets failed for $group on $topic"
+    pass "offsets of $group on $topic reset to earliest"
 }
 
 # Все записи топика в виде "key|value" (для повторной отправки через console producer)
-topic_records() {
-    kafka_exec "$KAFKA_BIN/kafka-console-consumer.sh" --bootstrap-server "$KAFKA_BOOTSTRAP" \
-        --topic "$TOPIC" --from-beginning --timeout-ms 5000 \
-        --property print.key=true --property key.separator='|' 2>/dev/null || true
+topic_records() { # topic_records [topic]
+    kafka_exec "$KAFKA_BIN/kafka-console-consumer.sh" --bootstrap-server "$KAFKA_BOOTSTRAP"         --topic "${1:-$TOPIC}" --from-beginning --timeout-ms 5000         --property print.key=true --property key.separator='|' 2>/dev/null || true
 }
 
-produce_records() { # stdin: строки "key|value"
-    kafka_exec "$KAFKA_BIN/kafka-console-producer.sh" --bootstrap-server "$KAFKA_BOOTSTRAP" \
-        --topic "$TOPIC" --property parse.key=true --property key.separator='|'
+produce_records() { # produce_records [topic]; stdin: строки "key|value"
+    kafka_exec "$KAFKA_BIN/kafka-console-producer.sh" --bootstrap-server "$KAFKA_BOOTSTRAP"         --topic "${1:-$TOPIC}" --property parse.key=true --property key.separator='|'
 }
 
-stop_account_service() {
-    docker compose stop account-service >/dev/null
-    pass "account-service stopped"
+service_url() { # адрес, по которому видно, что сервис ответил
+    case "$1" in
+    account-service) printf '%s' "$ACCOUNT_URL/accounts/balance_sum" ;;
+    transfer-service) printf '%s' "$TRANSFER_URL/transfers/00000000-0000-0000-0000-000000000000" ;;
+    *) fail "unknown service $1" ;;
+    esac
 }
 
-start_account_service() {
-    docker compose start account-service >/dev/null
-    wait_http "$ACCOUNT_URL/accounts/balance_sum" "account-service"
+stop_service() { # stop_service <compose service>
+    docker compose stop "$1" >/dev/null
+    pass "$1 stopped"
+}
+
+start_service() { # start_service <compose service> — ждёт, пока сервис ответит по HTTP
+    docker compose start "$1" >/dev/null
+    wait_http "$(service_url "$1")" "$1"
+}
+
+stop_account_service() { stop_service account-service; }
+start_account_service() { start_service account-service; }
+
+service_logs() { # service_logs <compose service> <since RFC3339>
+    docker compose logs "$1" --since "$2" --no-log-prefix 2>/dev/null
 }
 
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
