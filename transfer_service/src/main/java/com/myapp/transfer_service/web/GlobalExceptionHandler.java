@@ -7,6 +7,7 @@ import com.myapp.transfer_service.client.exception.AccountClientNotFoundExceptio
 import com.myapp.transfer_service.client.exception.AccountClientResourceAccessException;
 import com.myapp.transfer_service.exception.TransferInvalidException;
 import com.myapp.transfer_service.exception.TransferNotFoundException;
+import com.myapp.transfer_service.exception.TransferRequestNotPublishedException;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.stream.Collectors;
@@ -59,6 +60,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         log.warn("Account service request failed", ex);
         return error(
                 HttpStatus.BAD_GATEWAY, "Account service request failed", request.getRequestURI());
+    }
+
+    @ExceptionHandler(TransferRequestNotPublishedException.class)
+    ResponseEntity<ErrorResponse> notPublished(
+            TransferRequestNotPublishedException ex, HttpServletRequest request) {
+        return error(
+                HttpStatus.SERVICE_UNAVAILABLE,
+                "Transfer "
+                        + ex.getTransferId()
+                        + " was not accepted: message broker unavailable; retry later",
+                request.getRequestURI());
     }
 
     @ExceptionHandler(OptimisticLockingFailureException.class)

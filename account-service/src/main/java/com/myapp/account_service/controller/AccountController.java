@@ -1,10 +1,10 @@
 package com.myapp.account_service.controller;
 
-import com.myapp.account_service.dto.request.AccountCreateRequestDTO;
+import com.myapp.account_service.dto.request.AccountCreateRequestDto;
 import com.myapp.account_service.dto.request.DepositRequestDto;
 import com.myapp.account_service.dto.request.WithdrawRequestDto;
-import com.myapp.account_service.dto.response.AccountResponseDTO;
-import com.myapp.account_service.dto.response.BalanceSumResponseDTO;
+import com.myapp.account_service.dto.response.AccountResponseDto;
+import com.myapp.account_service.dto.response.BalanceSumResponseDto;
 import com.myapp.account_service.service.AccountService;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -26,34 +26,34 @@ public class AccountController {
     private final AccountService accountService;
 
     @GetMapping("/accounts/{id}")
-    public ResponseEntity<AccountResponseDTO> getAccountById(@PathVariable UUID id) {
+    public ResponseEntity<AccountResponseDto> getAccountById(@PathVariable UUID id) {
         return ResponseEntity.ok().body(accountService.getAccountById(id));
     }
 
     @GetMapping("/accounts/balance_sum")
-    public ResponseEntity<BalanceSumResponseDTO> getBalanceSum() {
+    public ResponseEntity<BalanceSumResponseDto> getBalanceSum() {
         return ResponseEntity.ok().body(accountService.getBalanceSum());
     }
 
     @PostMapping("/accounts")
-    public ResponseEntity<AccountResponseDTO> createAccount(
-            @RequestBody @Valid AccountCreateRequestDTO accountCreateRequestDTO) {
-        AccountResponseDTO createdAccount = accountService.createAccount(accountCreateRequestDTO);
+    public ResponseEntity<AccountResponseDto> createAccount(
+            @RequestBody @Valid AccountCreateRequestDto accountCreateRequest) {
+        AccountResponseDto createdAccount = accountService.createAccount(accountCreateRequest);
         URI location = URI.create("/api/v1/accounts/" + createdAccount.id());
         return ResponseEntity.created(location).body(createdAccount);
     }
 
     @PostMapping("/accounts/{id}/withdraw")
-    public ResponseEntity<AccountResponseDTO> withdraw(
+    public ResponseEntity<AccountResponseDto> withdraw(
             @RequestBody @Valid WithdrawRequestDto withdrawRequestDto, @PathVariable UUID id) {
-        AccountResponseDTO updatedAccount = accountService.withdraw(id, withdrawRequestDto);
+        AccountResponseDto updatedAccount = accountService.withdraw(id, withdrawRequestDto);
         return ResponseEntity.ok().body(updatedAccount);
     }
 
     @PostMapping("/accounts/{id}/deposit")
-    public ResponseEntity<AccountResponseDTO> deposit(
+    public ResponseEntity<AccountResponseDto> deposit(
             @RequestBody @Valid DepositRequestDto depositRequestDto, @PathVariable UUID id) {
-        AccountResponseDTO updatedAccount = accountService.deposit(id, depositRequestDto);
+        AccountResponseDto updatedAccount = accountService.deposit(id, depositRequestDto);
         return ResponseEntity.ok().body(updatedAccount);
     }
 }

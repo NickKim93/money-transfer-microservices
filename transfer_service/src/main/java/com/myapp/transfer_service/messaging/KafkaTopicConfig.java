@@ -12,10 +12,13 @@ import org.springframework.kafka.config.TopicBuilder;
 @Configuration
 public class KafkaTopicConfig {
 
+    /** 3 партиции = до 3 параллельных консьюмеров в группе; RF 1 — брокер один. */
+    private static final int TRANSFER_REQUESTED_PARTITIONS = 3;
+
     @Bean
     public NewTopic transferRequestedTopic() {
         return TopicBuilder.name(KafkaNames.TRANSFER_REQUESTED_TOPIC)
-                .partitions(KafkaNames.TRANSFER_REQUESTED_PARTITIONS)
+                .partitions(TRANSFER_REQUESTED_PARTITIONS)
                 .replicas(1)
                 .build();
     }

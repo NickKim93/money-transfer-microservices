@@ -7,8 +7,11 @@ clients:
     read-timeout: 5s
 spring:
   application:
-    name: transfer_service
+    name: transfer-service
   kafka:
+    admin:
+      # нет брокера/топика при старте → сервис не стартует (иначе первый POST упрётся в max.block.ms)
+      fail-fast: true
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
@@ -16,6 +19,12 @@ spring:
       properties:
         "[enable.idempotence]": true
         "[spring.json.add.type.headers]": false
+        # max.block.ms — сколько send() ждёт метаданные в вызывающем (HTTP) потоке, потом синхронный отказ;
+        # delivery.timeout.ms — сколько ждать подтверждения брокера, потом ошибка в whenComplete.
+        # Ограничение kafka-clients: delivery.timeout.ms >= linger.ms + request.timeout.ms.
+        "[max.block.ms]": 5000
+        "[request.timeout.ms]": 5000
+        "[delivery.timeout.ms]": 10000
   jpa:
     open-in-view: false
 logging:

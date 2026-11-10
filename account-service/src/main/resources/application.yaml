@@ -17,9 +17,15 @@ spring:
         # продьюсер не шлёт type headers: у DTO разные пакеты, контракт — JSON, а не имя класса
         "[spring.json.use.type.headers]": false
         "[spring.json.value.default.type]": com.myapp.account_service.messaging.dto.TransferRequestedMessage
+        # при use.type.headers=false не используется (проверяет только тип из заголовка);
+        # оставлено, чтобы включение type mapping не открыло десериализацию любых классов
         "[spring.json.trusted.packages]": com.myapp.account_service.messaging.dto
   jpa:
     open-in-view: false
+    properties:
+      # UPDATE счетов в порядке id, а не загрузки: встречные переводы A→B и B→A при нескольких
+      # консьюмерах блокируют строки в одном порядке и не ловят deadlock
+      "[hibernate.order_updates]": true
 logging:
   pattern:
     level: "%5p [requestId:%X{requestId:-} transferId:%X{transferId:-} eventId:%X{eventId:-}]"

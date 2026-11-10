@@ -4,7 +4,7 @@ import static io.restassured.RestAssured.given;
 import static org.hamcrest.Matchers.equalTo;
 import static org.hamcrest.Matchers.notNullValue;
 
-import com.myapp.account_service.dto.request.AccountCreateRequestDTO;
+import com.myapp.account_service.dto.request.AccountCreateRequestDto;
 import com.myapp.account_service.model.Account;
 import com.myapp.account_service.repository.AccountRepository;
 import io.restassured.RestAssured;
@@ -44,7 +44,7 @@ public class AccountServiceControllerIT {
     @Test
     void shouldCreateAccount() {
         given().contentType(ContentType.JSON)
-                .body(new AccountCreateRequestDTO("Alice", BigDecimal.ZERO, "rub"))
+                .body(new AccountCreateRequestDto("Alice", BigDecimal.ZERO, "rub"))
                 .when()
                 .post("api/v1/accounts")
                 .then()
@@ -84,7 +84,7 @@ public class AccountServiceControllerIT {
     @Test
     void shouldNotReturnAccount() {
         given().contentType(ContentType.JSON)
-                .body(new AccountCreateRequestDTO("Alice", null, null))
+                .body(new AccountCreateRequestDto("Alice", null, null))
                 .when()
                 .post("api/v1/accounts")
                 .then()

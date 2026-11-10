@@ -1,4 +1,4 @@
-package com.myapp.transfer_service.messaging.status;
+package com.myapp.account_service.messaging.dto;
 
 public enum TransferOutcome {
     COMPLETED,

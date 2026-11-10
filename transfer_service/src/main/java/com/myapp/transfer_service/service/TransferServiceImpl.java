@@ -7,17 +7,23 @@ import com.myapp.transfer_service.dto.response.TransferCreateResponseDto;
 import com.myapp.transfer_service.dto.response.TransferResponseDto;
 import com.myapp.transfer_service.exception.TransferInvalidException;
 import com.myapp.transfer_service.exception.TransferNotFoundException;
+import com.myapp.transfer_service.exception.TransferRequestNotPublishedException;
 import com.myapp.transfer_service.messaging.TransferRequestedPublisher;
-import com.myapp.transfer_service.messaging.status.TransferOutcome;
+import com.myapp.transfer_service.messaging.dto.TransferOutcome;
 import com.myapp.transfer_service.model.Transfer;
 import com.myapp.transfer_service.repository.TransferRepository;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TransferServiceImpl implements TransferService {
+
+    static final String NOT_PUBLISHED_REASON =
+            "Transfer request was not accepted: message broker unavailable";
 
     private final AccountClient accountClient;
 
@@ -28,7 +34,7 @@ public class TransferServiceImpl implements TransferService {
     private final TransferRequestedPublisher transferRequestedPublisher;
 
     @Override
-    public ExternalAccountResponse findById(UUID id) {
+    public ExternalAccountResponse fetchAccount(UUID id) {
         return accountClient.getAccountById(id);
     }
 
@@ -47,14 +53,22 @@ public class TransferServiceImpl implements TransferService {
         }
 
         Transfer transfer = transferStatusService.createPending(transferRequestDto);
-        transferRequestedPublisher.publishTransferRequested(transfer);
+        try {
+            transferRequestedPublisher.publishTransferRequested(transfer);
+        } catch (TransferRequestNotPublishedException ex) {
+            // Синхронный отказ продьюсера: запись точно не ушла, денег никто не двигал. Закрываем
+            // перевод терминальным FAILED, чтобы он не висел в PENDING, и отвечаем 503.
+            log.warn("Transfer request not published transferId={}", transfer.getId(), ex);
+            transferStatusService.markFailed(transfer.getId(), NOT_PUBLISHED_REASON);
+            throw ex;
+        }
 
         return TransferCreateResponseDto.fromEntity(transfer);
     }
 
     @Override
     public void updateTransferStatus(
-            UUID transferId, String failureReason, TransferOutcome outcome) {
+            UUID transferId, TransferOutcome outcome, String failureReason) {
         if (outcome == null) {
             throw new IllegalArgumentException("Transfer outcome is required");
         }

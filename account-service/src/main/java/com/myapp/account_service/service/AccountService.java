@@ -1,24 +1,24 @@
 package com.myapp.account_service.service;
 
-import com.myapp.account_service.dto.request.AccountCreateRequestDTO;
+import com.myapp.account_service.dto.request.AccountCreateRequestDto;
 import com.myapp.account_service.dto.request.DepositRequestDto;
 import com.myapp.account_service.dto.request.WithdrawRequestDto;
-import com.myapp.account_service.dto.response.AccountResponseDTO;
-import com.myapp.account_service.dto.response.BalanceSumResponseDTO;
+import com.myapp.account_service.dto.response.AccountResponseDto;
+import com.myapp.account_service.dto.response.BalanceSumResponseDto;
 import java.math.BigDecimal;
 import java.util.UUID;
 
 public interface AccountService {
-    AccountResponseDTO getAccountById(UUID accountId);
+    AccountResponseDto getAccountById(UUID accountId);
 
-    BalanceSumResponseDTO getBalanceSum();
+    BalanceSumResponseDto getBalanceSum();
 
-    AccountResponseDTO createAccount(AccountCreateRequestDTO accountRequestDTO);
+    AccountResponseDto createAccount(AccountCreateRequestDto accountCreateRequest);
 
-    AccountResponseDTO withdraw(UUID accountId, WithdrawRequestDto withdrawRequestDto);
+    AccountResponseDto withdraw(UUID accountId, WithdrawRequestDto withdrawRequestDto);
 
-    AccountResponseDTO deposit(UUID accountId, DepositRequestDto depositRequestDto);
+    AccountResponseDto deposit(UUID accountId, DepositRequestDto depositRequestDto);
 
-    AccountResponseDTO transfer(
+    AccountResponseDto transfer(
             UUID transferId, UUID fromAccountId, UUID toAccountId, BigDecimal amount);
 }

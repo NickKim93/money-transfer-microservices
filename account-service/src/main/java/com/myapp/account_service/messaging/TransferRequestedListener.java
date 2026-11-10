@@ -4,9 +4,9 @@ import com.myapp.account_service.exception.AccountNotFoundException;
 import com.myapp.account_service.exception.DuplicateTransferMessageException;
 import com.myapp.account_service.exception.InsufficientFundsException;
 import com.myapp.account_service.exception.InvalidAccountOperationException;
+import com.myapp.account_service.messaging.dto.TransferOutcome;
 import com.myapp.account_service.messaging.dto.TransferRequestedMessage;
 import com.myapp.account_service.messaging.dto.TransferResultMessage;
-import com.myapp.account_service.messaging.status.TransferOutcome;
 import com.myapp.account_service.service.AccountService;
 import java.time.Instant;
 import java.util.UUID;
@@ -27,19 +27,33 @@ public class TransferRequestedListener {
             topics = KafkaNames.TRANSFER_REQUESTED_TOPIC,
             groupId = KafkaNames.ACCOUNT_SERVICE_GROUP)
     public void handleTransferRequested(TransferRequestedMessage message) {
+        if (message.transferId() == null) {
+            // Битый контракт: без transferId нельзя ни дедуплицировать, ни ответить результатом.
+            // known gap: сообщение только логируется и пропускается, DLT — W3 Day 3.
+            log.error(
+                    "Skipping malformed TransferRequested without transferId eventId={}",
+                    message.eventId());
+            return;
+        }
         try (MDC.MDCCloseable transfer =
-                        MDC.putCloseable("transferId", String.valueOf(message.transferId()));
+                        MDC.putCloseable("transferId", message.transferId().toString());
                 MDC.MDCCloseable event =
                         MDC.putCloseable("eventId", String.valueOf(message.eventId()))) {
             log.info("Processing transfer request");
             TransferResultMessage result = process(message);
-            // Publication errors must propagate so the container does not acknowledge a lost
-            // result.
+            // Ошибка соединения с брокером результата пробрасывается, и оффсет не коммитится.
+            // Это не гарантия доставки: без publisher confirms RabbitTemplate не узнает о потере
+            // сообщения брокером. Синхронное подтверждение — W3 Day 2 (result-путь на Kafka).
             transferResultPublisher.publishTransferResult(result);
             log.info("Published transfer result outcome={}", result.outcome());
         }
     }
 
+    /**
+     * Бизнес-отказы — терминальный FAILED. Инфраструктурные ошибки пробрасываются в контейнер.
+     * known gap: дефолтный DefaultErrorHandler — 10 попыток без паузы, затем запись пропускается;
+     * backoff и DLT — W3 Day 3.
+     */
     private TransferResultMessage process(TransferRequestedMessage message) {
         try {
             accountService.transfer(
@@ -57,7 +71,6 @@ public class TransferRequestedListener {
             log.warn("Transfer rejected reason={}", ex.getMessage());
             return result(message.transferId(), TransferOutcome.FAILED, ex.getMessage());
         }
-        // Infrastructure failures propagate; only business rejections are terminal FAILED results.
     }
 
     private TransferResultMessage result(UUID transferId, TransferOutcome outcome, String reason) {

@@ -1,10 +1,10 @@
 package com.myapp.account_service.service;
 
-import com.myapp.account_service.dto.request.AccountCreateRequestDTO;
+import com.myapp.account_service.dto.request.AccountCreateRequestDto;
 import com.myapp.account_service.dto.request.DepositRequestDto;
 import com.myapp.account_service.dto.request.WithdrawRequestDto;
-import com.myapp.account_service.dto.response.AccountResponseDTO;
-import com.myapp.account_service.dto.response.BalanceSumResponseDTO;
+import com.myapp.account_service.dto.response.AccountResponseDto;
+import com.myapp.account_service.dto.response.BalanceSumResponseDto;
 import com.myapp.account_service.exception.AccountNotFoundException;
 import com.myapp.account_service.exception.InvalidAccountOperationException;
 import com.myapp.account_service.model.Account;
@@ -29,54 +29,54 @@ public class AccountServiceImpl implements AccountService {
     }
 
     @Override
-    public AccountResponseDTO getAccountById(UUID id) {
+    public AccountResponseDto getAccountById(UUID id) {
         Account account =
                 accountRepository.findById(id).orElseThrow(() -> new AccountNotFoundException(id));
 
-        return AccountResponseDTO.fromEntity(account);
+        return AccountResponseDto.fromEntity(account);
     }
 
     @Override
-    public BalanceSumResponseDTO getBalanceSum() {
-        return new BalanceSumResponseDTO(accountRepository.getBalanceSum());
+    public BalanceSumResponseDto getBalanceSum() {
+        return new BalanceSumResponseDto(accountRepository.getBalanceSum());
     }
 
     @Override
     @Transactional
-    public AccountResponseDTO createAccount(AccountCreateRequestDTO accountCreateRequestDTO) {
+    public AccountResponseDto createAccount(AccountCreateRequestDto accountCreateRequest) {
 
         Account account =
                 Account.builder()
-                        .ownerName(accountCreateRequestDTO.ownerName())
-                        .balance(accountCreateRequestDTO.balance())
-                        .currency(accountCreateRequestDTO.currency())
+                        .ownerName(accountCreateRequest.ownerName())
+                        .balance(accountCreateRequest.balance())
+                        .currency(accountCreateRequest.currency())
                         .build();
 
         Account savedAccount = accountRepository.save(account);
-        return AccountResponseDTO.fromEntity(savedAccount);
+        return AccountResponseDto.fromEntity(savedAccount);
     }
 
     @Override
     @Transactional
-    public AccountResponseDTO withdraw(UUID id, WithdrawRequestDto withdrawRequestDto) {
+    public AccountResponseDto withdraw(UUID id, WithdrawRequestDto withdrawRequestDto) {
         Account account =
                 accountRepository.findById(id).orElseThrow(() -> new AccountNotFoundException(id));
         account.withdraw(withdrawRequestDto.amount());
-        return AccountResponseDTO.fromEntity(account);
+        return AccountResponseDto.fromEntity(account);
     }
 
     @Override
     @Transactional
-    public AccountResponseDTO deposit(UUID id, DepositRequestDto depositRequestDto) {
+    public AccountResponseDto deposit(UUID id, DepositRequestDto depositRequestDto) {
         Account account =
                 accountRepository.findById(id).orElseThrow(() -> new AccountNotFoundException(id));
         account.deposit(depositRequestDto.amount());
-        return AccountResponseDTO.fromEntity(account);
+        return AccountResponseDto.fromEntity(account);
     }
 
     @Override
     @Transactional
-    public AccountResponseDTO transfer(
+    public AccountResponseDto transfer(
             UUID transferId, UUID fromAccountId, UUID toAccountId, BigDecimal amount) {
 
         if (transferId == null || fromAccountId == null || toAccountId == null) {
@@ -85,6 +85,14 @@ public class AccountServiceImpl implements AccountService {
         if (fromAccountId.equals(toAccountId)) {
             throw new InvalidAccountOperationException("Cannot transfer to the same account");
         }
+        if (amount == null || amount.signum() <= 0 || amount.stripTrailingZeros().scale() > 4) {
+            // Событие не проходит REST-валидацию продьюсера: консьюмер проверяет контракт сам,
+            // иначе NUMERIC(19,4) молча округлит баланс.
+            throw new InvalidAccountOperationException(
+                    "Amount must be positive with at most 4 decimal places");
+        }
+        // known gap: маркер откатывается вместе с бизнес-отказом, повторная доставка исполнит
+        // перевод заново (README → «Известный долг»). Закрывается в W3 Day 2.
         idempotencyService.markProcessed(transferId);
 
         Account fromAccount =
@@ -102,6 +110,6 @@ public class AccountServiceImpl implements AccountService {
         fromAccount.withdraw(amount);
         toAccount.deposit(amount);
 
-        return AccountResponseDTO.fromEntity(fromAccount);
+        return AccountResponseDto.fromEntity(fromAccount);
     }
 }

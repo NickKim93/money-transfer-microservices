@@ -9,12 +9,13 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.myapp.account_service.exception.AccountNotFoundException;
 import com.myapp.account_service.exception.DuplicateTransferMessageException;
 import com.myapp.account_service.exception.InsufficientFundsException;
 import com.myapp.account_service.exception.InvalidAccountOperationException;
+import com.myapp.account_service.messaging.dto.TransferOutcome;
 import com.myapp.account_service.messaging.dto.TransferRequestedMessage;
 import com.myapp.account_service.messaging.dto.TransferResultMessage;
-import com.myapp.account_service.messaging.status.TransferOutcome;
 import com.myapp.account_service.service.AccountService;
 import java.math.BigDecimal;
 import java.time.Instant;
@@ -39,6 +40,34 @@ class TransferRequestedListenerTest {
                     UUID.randomUUID(),
                     BigDecimal.TEN,
                     Instant.now());
+
+    @Test
+    void successfulTransferPublishesCompleted() {
+        listener.handleTransferRequested(message);
+        assertOutcome(TransferOutcome.COMPLETED);
+    }
+
+    @Test
+    void missingAccountPublishesFailed() {
+        failTransfer(new AccountNotFoundException(message.toAccountId()));
+        listener.handleTransferRequested(message);
+        assertOutcome(TransferOutcome.FAILED);
+    }
+
+    @Test
+    void messageWithoutTransferIdIsSkipped() {
+        var malformed =
+                new TransferRequestedMessage(
+                        UUID.randomUUID(),
+                        null,
+                        UUID.randomUUID(),
+                        UUID.randomUUID(),
+                        BigDecimal.TEN,
+                        Instant.now());
+        listener.handleTransferRequested(malformed);
+        verify(service, never()).transfer(any(), any(), any(), any());
+        verify(publisher, never()).publishTransferResult(any());
+    }
 
     @Test
     void duplicatePublishesCompleted() {

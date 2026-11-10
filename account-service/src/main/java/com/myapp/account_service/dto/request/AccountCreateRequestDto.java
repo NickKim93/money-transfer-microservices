@@ -7,7 +7,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.PositiveOrZero;
 import java.math.BigDecimal;
 
-public record AccountCreateRequestDTO(
+public record AccountCreateRequestDto(
         @NotBlank String ownerName,
         @NotNull @PositiveOrZero @Digits(integer = 15, fraction = 4) BigDecimal balance,
         @NotBlank @Pattern(regexp = "[A-Za-z]{3}", message = "must be a three-letter currency code")

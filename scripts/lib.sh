@@ -14,7 +14,8 @@ cd "$ROOT_DIR"
 ACCOUNT_URL="${ACCOUNT_URL:-http://localhost:8081/api/v1}"
 TRANSFER_URL="${TRANSFER_URL:-http://localhost:8082/api/v1}"
 
-# Счета из seed/account_seed.sql
+# Счета из seed/account_seed.sql (для ручных проверок; сценарии приёмки заводят свои счета,
+# чтобы история топика — старые отклонённые переводы — не влияла на балансы при replay)
 ALICE="11111111-1111-1111-1111-111111111111"
 BOB="22222222-2222-2222-2222-222222222222"
 
@@ -53,6 +54,10 @@ assert_num_eq() { # сравнение десятичных чисел: 1000 == 
     fi
 }
 
+assert_number() { # assert_number <value> <message> — пустая строка не должна считаться нулём
+    [[ "$1" =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || fail "$2: expected a number, got '$1'"
+}
+
 num_add() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.4f", a + b }'; }
 
 # ---------- JSON без jq ----------
@@ -88,6 +93,26 @@ balance() { # balance <accountId>
 
 balance_sum() {
     json_field "$(curl -fs "$ACCOUNT_URL/accounts/balance_sum")" balanceSum
+}
+
+# create_account <owner> <balance> → печатает id нового счёта (USD)
+create_account() {
+    local json id
+    json="$(curl -fs -X POST "$ACCOUNT_URL/accounts" -H 'Content-Type: application/json'         -d "{\"ownerName\":\"$1\",\"balance\":$2,\"currency\":\"USD\"}")" ||
+        fail "POST /accounts failed for $1"
+    id="$(json_field "$json" id)"
+    [[ -n "$id" ]] || fail "POST /accounts: no id in response: $json"
+    printf '%s' "$id"
+}
+
+# Пара свежих счетов на прогон: PAYER (1000) → PAYEE (0)
+ensure_accounts() {
+    [[ -n "${PAYER:-}" ]] && return 0
+    local run
+    run="$(date +%s)"
+    PAYER="$(create_account "payer-$run" 1000)"
+    PAYEE="$(create_account "payee-$run" 0)"
+    info "accounts for this run: payer=$PAYER payee=$PAYEE"
 }
 
 deposit() { # deposit <accountId> <amount>

@@ -16,13 +16,13 @@ scripts/acceptance-w3d1.sh failed-replay   # опционально: демон�
 
 | # | Сценарий | Что проверяется | Результат |
 |---|---|---|---|
-| 1 | `up` | `docker compose up --build --wait`: все контейнеры healthy/running, сервисы отвечают | ⬜ |
-| 2 | `happy` | `POST /transfers` → 202 + PENDING → COMPLETED; Alice −10, Bob +10, `balance_sum` не изменилась | ⬜ |
-| 3 | `message` | запись в `transfer.requested.v1`: ключ = `fromAccountId`, видны партиция и оффсет | ⬜ |
-| 4 | `durability` | account-service остановлен → 3 перевода PENDING, lag = 3 → старт → все COMPLETED, lag = 0 | ⬜ |
-| 5 | `duplicate` | та же запись (key + value) отправлена дважды → деньги сдвинулись один раз, в логе один `already committed` | ⬜ |
-| 6 | `replay` | `--reset-offsets --to-earliest` → все сообщения переиграны, балансы и сумма не изменились | ⬜ |
-| — | `failed-replay` | FAILED-перевод при replay исполняется, если денег стало хватать (known gap) | ⬜ |
+| 1 | `up` | `docker compose up --build --wait`: все контейнеры healthy/running, сервисы отвечают | ✅ |
+| 2 | `happy` | `POST /transfers` → 202 + PENDING → COMPLETED; Alice −10, Bob +10, `balance_sum` не изменилась | ✅ |
+| 3 | `message` | запись в `transfer.requested.v1`: ключ = `fromAccountId`, видны партиция и оффсет | ✅ |
+| 4 | `durability` | account-service остановлен → 3 перевода PENDING, lag = 3 → старт → все COMPLETED, lag = 0 | ✅ |
+| 5 | `duplicate` | та же запись (key + value) отправлена дважды → деньги сдвинулись один раз, в логе один `already committed` | ✅ |
+| 6 | `replay` | `--reset-offsets --to-earliest` → все сообщения переиграны, балансы и сумма не изменились | ✅ |
+| — | `failed-replay` | FAILED-перевод при replay исполняется, если денег стало хватать (known gap) | ✅ gap воспроизведён |
 
 ### Почему это работает (впиши своими словами после прогона)
 
@@ -33,9 +33,24 @@ scripts/acceptance-w3d1.sh failed-replay   # опционально: демон�
   `transferId` в той же транзакции, что и движение денег → `DuplicateTransferMessageException` →
   переиздаём COMPLETED → transfer-service: гвард, no-op).
 
-### Фактический вывод
+### Фактический вывод (2026-11-10, `0512d2c` + фиксы ревью)
 
-<!-- вставь ключевые строки вывода скрипта / kafka.sh consume / group -->
+```
+==> durability: консьюмер остановлен, сообщения ждут в логе
+    ✔ lag группы account-service при остановленном сервисе (3)
+    ✔ consumer group account-service lag = 0
+    ✔ payer debited ×3 (960.0000)
+==> duplicate: одно TransferRequested дважды
+    ✔ payer debited ровно один раз (950.0000)
+    ✔ дубль распознан дедупом (лог 'already committed') (1)
+==> replay: сброс оффсетов группы account-service на начало
+    ✔ payer не изменился (950.0000)
+    ✔ переиграно и отсечено дедупом: 6 сообщений
+==> failed-replay: воспроизвести known gap Day 1
+    ✔ статус в transfer-service остался FAILED (гвард F4) (FAILED)
+    ✔ gap воспроизведён: при replay деньги ушли по FAILED-переводу (0.0000)
+==> готово: up happy message durability duplicate replay failed-replay
+```
 
 ---
 

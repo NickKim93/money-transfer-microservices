@@ -25,7 +25,7 @@ public class TransferController {
 
     @GetMapping("/transfers/check/{id}")
     public ResponseEntity<ExternalAccountResponse> getClientAccount(@PathVariable UUID id) {
-        return ResponseEntity.ok().body(transferService.findById(id));
+        return ResponseEntity.ok().body(transferService.fetchAccount(id));
     }
 
     @GetMapping("/transfers/{id}")
