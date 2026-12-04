@@ -47,6 +47,12 @@ app:
     # Ожидание подтверждения TransferResult в листенере. Больше delivery.timeout.ms продьюсера,
     # поэтому обычно срабатывает он (ошибка с причиной от брокера); это значение — страховка.
     publish-timeout: 15s
+    # Повторы временных ошибок листенера: 1 + 2 + 4 + 8 + 10 = 25 с, затем DLT. Сумма должна быть
+    # сильно меньше max.poll.interval.ms (5 мин), иначе группа выкинет консьюмер (rebalance).
+    retry:
+      max-retries: 5
+      initial-interval: 1s
+      max-interval: 10s
 logging:
   pattern:
     level: "%5p [requestId:%X{requestId:-} transferId:%X{transferId:-} eventId:%X{eventId:-}]"

@@ -1,5 +1,6 @@
 package com.myapp.account_service.messaging;
 
+import com.myapp.account_service.exception.MalformedMessageException;
 import com.myapp.account_service.messaging.dto.TransferOutcome;
 import com.myapp.account_service.messaging.dto.TransferRequestedMessage;
 import com.myapp.account_service.messaging.dto.TransferResultMessage;
@@ -18,8 +19,7 @@ import org.springframework.stereotype.Component;
  *
  * <p>Любое исключение (БД, optimistic lock, брокер результата) пробрасывается в контейнер, оффсет
  * не коммитится, запрос придёт снова. Повтор безопасен: решение уже сохранено или не сохранено
- * вовсе. known gap: дефолтный DefaultErrorHandler — 10 попыток без паузы, затем запись
- * пропускается; backoff и DLT — W3 Day 3.
+ * вовсе. Повторы с паузой и парковку в DLT делает KafkaErrorHandlingConfig.
  */
 @Component
 @Slf4j
@@ -34,11 +34,9 @@ public class TransferRequestedListener {
     public void handleTransferRequested(TransferRequestedMessage message) {
         if (message.transferId() == null) {
             // Битый контракт: без transferId нельзя ни дедуплицировать, ни ответить результатом.
-            // known gap: сообщение только логируется и пропускается, DLT — W3 Day 3.
-            log.error(
-                    "Skipping malformed TransferRequested without transferId eventId={}",
-                    message.eventId());
-            return;
+            // Не-ретраемое исключение → error handler сразу кладёт запись в DLT.
+            throw new MalformedMessageException(
+                    "TransferRequested without transferId, eventId=" + message.eventId());
         }
         try (MDC.MDCCloseable transfer =
                         MDC.putCloseable("transferId", message.transferId().toString());

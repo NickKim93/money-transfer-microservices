@@ -1,5 +1,58 @@
 # Прогон стека
 
+## W3 Day 3, шаг 1 — retry с backoff, DLT
+
+```bash
+scripts/acceptance-w3d3.sh                 # все сценарии (up пересобирает образы)
+scripts/acceptance-w3d3.sh unknown-result  # отдельный сценарий
+```
+
+Отладка: `scripts/kafka.sh -t requested-dlt consume`, `scripts/kafka.sh -t result-dlt consume` —
+записи DLT с заголовками (причина, исходный топик/партиция/оффсет).
+
+| Сценарий | Что доказывает | Результат |
+|---|---|---|
+| `up` | `transfer.requested.v1.DLT` и `transfer.result.v1.DLT` созданы консьюмерами, по 3 партиции | ✅ |
+| `poison` | не-JSON → DLT сразу, без повторов; значение — исходные байты, не base64; `Parked in DLT` в логе | ✅ |
+| `malformed-request` | `TransferRequested` без `transferId` → DLT, `cause-fqcn` = `MalformedMessageException`, без повторов | ✅ |
+| `unknown-result` | результат по несуществующему переводу → `transfer.result.v1.DLT`, `TransferNotFoundException`, без повторов | ✅ |
+| `retry-recovers` | transfer-db остановлена → результат повторяется с паузой → БД вернулась → `COMPLETED`, в DLT пусто | ✅ |
+
+### Фактический вывод (2026-12-04)
+
+```
+==> poison: не-JSON в transfer.requested.v1
+    Partition:2 Offset:1 kafka_dlt-exception-fqcn:…DeserializationException kafka_dlt-exception-cause-fqcn:…DeserializationException kafka_dlt-original-topic:transfer.requested.v1
+    ✔ не-ретраемая ошибка: ни одного повтора (0)
+    ✔ в логе account-service — 'Parked in DLT' (1)
+    ✔ значение в DLT — исходные байты (not-json-1796362282733408800), не base64
+==> malformed-request: TransferRequested без transferId
+    Partition:2 Offset:2 kafka_dlt-exception-fqcn:…ListenerExecutionFailedException kafka_dlt-exception-cause-fqcn:com.myapp.account_service.exception.MalformedMessageException …
+==> unknown-result: TransferResult по несуществующему переводу
+    Partition:2 Offset:0 kafka_dlt-exception-fqcn:…ListenerExecutionFailedException kafka_dlt-exception-cause-fqcn:com.myapp.transfer_service.exception.TransferNotFoundException …
+==> retry-recovers: transfer-db лежит, результат повторяется и применяется после её возврата
+    Delivery failed transfer.result.v1-1@43 attempt=1 cause=java.net.UnknownHostException: transfer-db
+    Delivery failed transfer.result.v1-1@43 attempt=2 cause=java.net.UnknownHostException: transfer-db
+    ✔ transfer cffcbd11-… → COMPLETED
+    ✔ результат применился повтором, в transfer.result.v1.DLT его нет (0)
+==> готово: up poison malformed-request unknown-result retry-recovers
+```
+
+Регрессия: `scripts/acceptance-w3d2.sh happy result-message result-durability failed-replay
+result-replay duplicate-result` на том же стеке — ✅. `./mvnw verify -Pintegration` — ✅.
+
+Что увидели по ходу (в защиту):
+
+- `RetryListener.failedDelivery` вызывается на **каждую** неудачную доставку, включая первую попытку
+  не-ретраемой ошибки. Поэтому лог — `Delivery failed … attempt=N`, повтор — это `attempt ≥ 2`, а
+  парковка — отдельный `Parked in DLT`. Причина в логе — самая глубокая: верхнее исключение —
+  обёртка `ListenerExecutionFailedException` с сообщением «Listener failed».
+- Ошибка десериализации приходит в DLT без обёртки (`fqcn` = `DeserializationException`): её
+  бросает контейнер до вызова листенера. Ошибки из листенера — обёрнуты, класс причины — в
+  `kafka_dlt-exception-cause-fqcn`.
+- Каждая попытка при лежащей БД длится до Hikari `connectionTimeout` (30 с): между attempt=1 и
+  attempt=2 прошло ~30 с + 1 с паузы, а не 1 с.
+
 ## W3 Day 2 — result-путь на Kafka, исход фиксируется один раз
 
 ```bash

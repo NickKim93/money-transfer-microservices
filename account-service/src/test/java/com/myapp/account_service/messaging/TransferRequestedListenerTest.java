@@ -9,6 +9,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.myapp.account_service.exception.MalformedMessageException;
 import com.myapp.account_service.exception.ResultPublicationException;
 import com.myapp.account_service.idempotency.TransferDecision;
 import com.myapp.account_service.messaging.dto.TransferOutcome;
@@ -68,7 +69,7 @@ class TransferRequestedListenerTest {
     }
 
     @Test
-    void messageWithoutTransferIdIsSkipped() {
+    void messageWithoutTransferIdIsRejectedAsMalformed() {
         var malformed =
                 new TransferRequestedMessage(
                         UUID.randomUUID(),
@@ -77,7 +78,8 @@ class TransferRequestedListenerTest {
                         UUID.randomUUID(),
                         BigDecimal.TEN,
                         Instant.now());
-        listener.handleTransferRequested(malformed);
+        assertThatThrownBy(() -> listener.handleTransferRequested(malformed))
+                .isInstanceOf(MalformedMessageException.class);
         verify(service, never()).transfer(any(), any(), any(), any());
         verify(publisher, never()).publishTransferResult(any());
     }

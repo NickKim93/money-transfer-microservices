@@ -30,7 +30,7 @@ spring:
       # earliest срабатывает, только если у группы нет закоммиченного оффсета
       auto-offset-reset: earliest
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
-      # ErrorHandlingDeserializer — битый JSON не зацикливает партицию (запись пропускается)
+      # ErrorHandlingDeserializer — битый JSON не зацикливает партицию (запись уходит в DLT)
       value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
       properties:
         "[spring.deserializer.value.delegate.class]": org.springframework.kafka.support.serializer.JsonDeserializer
@@ -42,6 +42,14 @@ spring:
         "[spring.json.trusted.packages]": com.myapp.transfer_service.messaging.dto
   jpa:
     open-in-view: false
+app:
+  kafka:
+    # Повторы временных ошибок листенера: 1 + 2 + 4 + 8 + 10 = 25 с, затем DLT. Сумма должна быть
+    # сильно меньше max.poll.interval.ms (5 мин), иначе группа выкинет консьюмер (rebalance).
+    retry:
+      max-retries: 5
+      initial-interval: 1s
+      max-interval: 10s
 logging:
   pattern:
     level: "%5p [requestId:%X{requestId:-} transferId:%X{transferId:-} eventId:%X{eventId:-}]"

@@ -1,6 +1,5 @@
 package com.myapp.transfer_service.messaging;
 
-import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -8,6 +7,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
+import com.myapp.transfer_service.exception.MalformedMessageException;
 import com.myapp.transfer_service.exception.TransferNotFoundException;
 import com.myapp.transfer_service.messaging.dto.TransferOutcome;
 import com.myapp.transfer_service.messaging.dto.TransferResultMessage;
@@ -32,22 +32,28 @@ class AccountTransferResultListenerTest {
     }
 
     @Test
-    void malformedResultIsSkipped() {
-        listener.handleTransferResult(result(null, TransferOutcome.COMPLETED, null));
-        listener.handleTransferResult(result(transferId, null, null));
+    void malformedResultIsRejectedAsMalformed() {
+        assertThatThrownBy(
+                        () ->
+                                listener.handleTransferResult(
+                                        result(null, TransferOutcome.COMPLETED, null)))
+                .isInstanceOf(MalformedMessageException.class);
+        assertThatThrownBy(() -> listener.handleTransferResult(result(transferId, null, null)))
+                .isInstanceOf(MalformedMessageException.class);
         verify(service, never()).updateTransferStatus(any(), any(), any());
     }
 
     @Test
-    void resultForUnknownTransferIsSkippedNotRetried() {
+    void resultForUnknownTransferPropagatesToErrorHandler() {
+        // Не повторять, а сразу в DLT — решает error handler по классу исключения, не листенер.
         doThrow(new TransferNotFoundException(transferId))
                 .when(service)
                 .updateTransferStatus(any(), any(), any());
-        assertThatCode(
+        assertThatThrownBy(
                         () ->
                                 listener.handleTransferResult(
                                         result(transferId, TransferOutcome.COMPLETED, null)))
-                .doesNotThrowAnyException();
+                .isInstanceOf(TransferNotFoundException.class);
     }
 
     @Test

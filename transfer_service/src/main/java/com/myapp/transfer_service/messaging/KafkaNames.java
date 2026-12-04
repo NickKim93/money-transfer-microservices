@@ -11,4 +11,10 @@ public final class KafkaNames {
     public static final String TRANSFER_RESULT_TOPIC = "transfer.result.v1";
 
     public static final String TRANSFER_SERVICE_GROUP = "transfer-service";
+
+    /**
+     * Владелец — transfer-service: сюда error handler паркует результаты, которые не удалось
+     * применить.
+     */
+    public static final String TRANSFER_RESULT_DLT = "transfer.result.v1.DLT";
 }
