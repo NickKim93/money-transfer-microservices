@@ -23,6 +23,8 @@ KAFKA_BIN="/opt/kafka/bin"
 KAFKA_BOOTSTRAP="localhost:9092" # изнутри контейнера kafka
 REQUESTED_TOPIC="transfer.requested.v1" # продьюсер transfer-service → консьюмер account-service
 RESULT_TOPIC="transfer.result.v1"       # продьюсер account-service → консьюмер transfer-service
+REQUESTED_DLT="$REQUESTED_TOPIC.DLT"    # пишет error handler account-service
+RESULT_DLT="$RESULT_TOPIC.DLT"          # пишет error handler transfer-service
 ACCOUNT_GROUP="account-service"
 TRANSFER_GROUP="transfer-service"
 # Значения по умолчанию для хелперов ниже (путь запроса, как в Day 1)
@@ -199,6 +201,43 @@ topic_records() { # topic_records [topic]
     kafka_exec "$KAFKA_BIN/kafka-console-consumer.sh" --bootstrap-server "$KAFKA_BOOTSTRAP"         --topic "${1:-$TOPIC}" --from-beginning --timeout-ms 5000         --property print.key=true --property key.separator='|' 2>/dev/null || true
 }
 
+# Все записи топика с заголовками: "Partition:N<TAB>Offset:N<TAB>headers<TAB>key<TAB>value" (для
+# DLT — там причина: kafka_dlt-exception-fqcn, kafka_dlt-original-topic/partition/offset).
+# Заголовок kafka_dlt-exception-stacktrace многострочный, а original-partition/offset — бинарные
+# int/long: null-байты выбрасываем, запись выделяем по маркеру "Partition:", а не построчно.
+topic_records_with_headers() { # topic_records_with_headers <topic>
+    kafka_exec "$KAFKA_BIN/kafka-console-consumer.sh" --bootstrap-server "$KAFKA_BOOTSTRAP" \
+        --topic "$1" --from-beginning --timeout-ms 5000 \
+        --property print.partition=true --property print.offset=true \
+        --property print.headers=true --property print.key=true 2>/dev/null | tr -d '\000' || true
+}
+
+# Запись топика (целиком, со всеми заголовками), содержащая подстроку
+topic_record() { # topic_record <topic> <substring>
+    topic_records_with_headers "$1" |
+        awk -v n="$2" 'BEGIN { RS = "Partition:" } index($0, n) { printf "Partition:%s", $0; exit }'
+}
+
+# Ждать в топике запись, содержащую подстроку; печатает её целиком
+wait_topic_record() { # wait_topic_record <topic> <substring> [timeout_sec]
+    local topic="$1" needle="$2" timeout="${3:-60}" i record=""
+    for ((i = 0; i < timeout; i += 5)); do # один проход консьюмера ≈ 5 с (--timeout-ms)
+        record="$(topic_record "$topic" "$needle")"
+        if [[ -n "$record" ]]; then
+            printf '%s' "$record"
+            return 0
+        fi
+    done
+    fail "в $topic нет записи с '$needle' за ${timeout}s"
+}
+
+# Коротко о DLT-записи: причина и откуда пришла (без стектрейса)
+dlt_summary() { # dlt_summary <record>
+    printf '%s\n' "$1" | grep -a -o -E \
+        'Partition:[0-9]+|Offset:[0-9]+|kafka_dlt-exception-(cause-)?fqcn:[^,]*|kafka_dlt-original-topic:[^,]*' |
+        paste -sd ' ' -
+}
+
 produce_records() { # produce_records [topic]; stdin: строки "key|value"
     kafka_exec "$KAFKA_BIN/kafka-console-producer.sh" --bootstrap-server "$KAFKA_BOOTSTRAP"         --topic "${1:-$TOPIC}" --property parse.key=true --property key.separator='|'
 }
@@ -229,3 +268,18 @@ service_logs() { # service_logs <compose service> <since RFC3339>
 }
 
 now_utc() { date -u +%Y-%m-%dT%H:%M:%SZ; }
+
+# Случайный UUID без внешних утилит (для сообщений, которые шлём руками)
+new_uuid() { od -An -N16 -tx1 /dev/urandom | tr -d ' \n' |
+    sed -E 's/^(.{8})(.{4})(.{4})(.{4})(.{12})$/\1-\2-\3-\4-\5/'; }
+
+# Сколько раз error handler сервиса ПОВТОРИЛ записи топика с момента since: неудачные доставки с
+# attempt ≥ 2 (attempt=1 — первая попытка, она логируется и у не-ретраемых ошибок)
+retry_count() { # retry_count <compose service> <since> <topic>
+    service_logs "$1" "$2" | grep "Delivery failed $3-" | grep -c -v " attempt=1 " || true
+}
+
+# Сколько записей топика error handler сервиса запарковал в DLT с момента since
+parked_count() { # parked_count <compose service> <since> <topic>
+    service_logs "$1" "$2" | grep -c "Parked in DLT $3-" || true
+}
